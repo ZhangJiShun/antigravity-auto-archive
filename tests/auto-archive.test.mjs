@@ -12,6 +12,7 @@ import {
   evaluateConversation,
   parseDurationInput,
   parsePbtxtAnnotation,
+  resolveDataDir,
   resolveEffectiveConfig,
   runCli,
   summarizeHistoryBatches,
@@ -239,6 +240,45 @@ describe('resolveEffectiveConfig & config commands', () => {
     assert.equal(afterReset.autoArchiveAfterDays, '30d');
     assert.equal(afterReset.source, 'env');
     assert.equal(afterReset.protectStarred, true);
+  });
+
+  it('ignores foreign plugin data dir env vars and trusts auto-archive paths', () => {
+    const defaultDir = path.join(
+      os.homedir(),
+      '.gemini',
+      'antigravity',
+      'sidecar_data',
+      'auto-archive',
+      'scheduler',
+      'data'
+    );
+    assert.equal(
+      resolveDataDir({
+        env: {
+          ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/tmp/agy-powertools/inspector/data',
+          PLUGIN_DATA: '/tmp/plugin_data/agy-powertools',
+        },
+      }),
+      defaultDir
+    );
+    assert.equal(
+      resolveDataDir({
+        env: {
+          ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/tmp/sidecar_data/auto-archive/scheduler/data',
+          PLUGIN_DATA: '/tmp/plugin_data/agy-powertools',
+        },
+      }),
+      path.resolve('/tmp/sidecar_data/auto-archive/scheduler/data')
+    );
+    assert.equal(
+      resolveDataDir({
+        env: {
+          AUTO_ARCHIVE_DATA_DIR: '/tmp/custom-aa-data',
+          ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/tmp/agy-powertools/inspector/data',
+        },
+      }),
+      path.resolve('/tmp/custom-aa-data')
+    );
   });
 
   it('pauses run and preview safely when set to never', async () => {

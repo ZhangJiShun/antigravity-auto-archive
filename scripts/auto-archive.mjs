@@ -129,13 +129,22 @@ export function resolveAppDataDir({ cliAppDataDir, env = process.env } = {}) {
   return path.join(os.homedir(), '.gemini', 'antigravity');
 }
 
+function isAutoArchiveOwnedPath(dirPath) {
+  return /[\\/]auto-archive(?:[\\/]|$)/i.test(dirPath);
+}
+
 export function resolveDataDir({ cliDataDir, env = process.env } = {}) {
   if (cliDataDir) return path.resolve(cliDataDir);
-  if (env.ANTIGRAVITY_EXECUTABLE_DATA_DIR?.trim()) {
-    return path.resolve(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim());
+  if (env.AUTO_ARCHIVE_DATA_DIR?.trim()) {
+    return path.resolve(env.AUTO_ARCHIVE_DATA_DIR.trim());
   }
-  if (env.PLUGIN_DATA?.trim()) {
-    return path.resolve(env.PLUGIN_DATA.trim());
+  const sidecarDataDir = env.ANTIGRAVITY_EXECUTABLE_DATA_DIR?.trim();
+  if (sidecarDataDir && isAutoArchiveOwnedPath(sidecarDataDir)) {
+    return path.resolve(sidecarDataDir);
+  }
+  const pluginDataDir = env.PLUGIN_DATA?.trim();
+  if (pluginDataDir && isAutoArchiveOwnedPath(pluginDataDir)) {
+    return path.resolve(pluginDataDir);
   }
   return path.join(
     os.homedir(),

@@ -82,7 +82,7 @@ agy plugin install https://github.com/ZhangJiShun/antigravity-auto-archive
 2. 点击 **Enable**。
 3. 在弹出的参数框 `INACTIVE_DAYS` 中保留默认 `7`，或改为你想要的时间（例如 `14`、`30`、`3d`、`2w`；如果想先无损试跑后台任务，可以先填 `never`）。
 
-> **安全说明**：因为定时任务声明了可配参数，插件安装后默认处于 **未启用（Disabled）** 状态，不会在你确认天数前擅自归档现有的旧会话。
+> **安全说明**：因为定时任务声明了可配参数，插件安装后默认处于 **未启用（Disabled）** 状态，不会在你确认天数前擅自归档现有的旧会话。启用后如需查看运行状态与日志，在 **插件 → 已安装 → Auto Archive Conversations → 自动化操作 → Auto Archive Scheduler** 里查看；插件自带定时任务在客户端界面没有单独的「立即运行」按钮，想随时手动跑一次直接在任意对话里说「立即执行一次自动归档」即可。
 
 ---
 

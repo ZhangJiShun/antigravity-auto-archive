@@ -83,7 +83,7 @@ Then enable the plugin in the Antigravity App:
 2. Click **Enable**.
 3. When prompted for `INACTIVE_DAYS`, keep `7` or enter your preferred timeframe (for example `14`, `30`, `3d`, `2w`, or `never` to test safely without archiving yet).
 
-> **Note**: Because the bundled scheduler declares a setup argument, the plugin always starts **Disabled** on install so it will never bulk-archive existing conversations before you confirm your timeframe.
+> **Note**: Because the bundled scheduler declares a setup argument, the plugin always starts **Disabled** on install so it will never bulk-archive existing conversations before you confirm your timeframe. To inspect its status or logs later, open **Plugins → Installed → Auto Archive Conversations → Automations → Auto Archive Scheduler**. Plugin-bundled schedulers do not show a manual "Run Now" button in the UI — to trigger an immediate pass anytime, use `/auto-archive` in any chat (for example, *"Run auto-archive now"*).
 
 ---
 
