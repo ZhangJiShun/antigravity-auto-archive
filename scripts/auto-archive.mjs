@@ -16,12 +16,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_DAYS = '7';
+const DEFAULT_ACTIVITY_MODE = 'last-opened';
 const MAX_PAGES = 500;
 const PAGE_SIZE = 100;
 const RPC_TIMEOUT_MS = 10_000;
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
 const PAUSE_KEYWORDS = new Set(['never', 'off', 'disabled', 'false']);
+const LAST_OPENED_ALIASES = new Set(['last-opened', 'opened', 'view', 'last-viewed']);
+const LAST_UPDATED_ALIASES = new Set(['last-updated', 'updated', 'message', 'last-message', 'sidebar']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export class CliError extends Error {
@@ -97,6 +100,22 @@ export function parseDurationInput(raw) {
     ms,
     normalized: `${formatCompactNumber(value)}${unit}`,
   };
+}
+
+export function parseActivityMode(raw) {
+  if (raw === null || raw === undefined) {
+    throw new CliError('Activity mode value is required.', {
+      code: 'INVALID_MODE',
+      exitCode: 2,
+    });
+  }
+  const text = String(raw).trim().toLowerCase().replace(/_/g, '-');
+  if (LAST_OPENED_ALIASES.has(text)) return 'last-opened';
+  if (LAST_UPDATED_ALIASES.has(text)) return 'last-updated';
+  throw new CliError(
+    `Invalid mode "${raw}". Use "last-opened" (default) or "last-updated".`,
+    { code: 'INVALID_MODE', exitCode: 2 }
+  );
 }
 
 function parseBooleanFlag(raw, name) {
@@ -197,7 +216,7 @@ export function writeConfigFile(dataDir, config) {
   return target;
 }
 
-export function resolveEffectiveConfig({ cliDays, env = process.env, dataDir } = {}) {
+export function resolveEffectiveConfig({ cliDays, cliMode, env = process.env, dataDir } = {}) {
   const saved = readConfigFile(dataDir);
   let rawDays = DEFAULT_DAYS;
   let source = 'default';
@@ -221,11 +240,35 @@ export function resolveEffectiveConfig({ cliDays, env = process.env, dataDir } =
     source = 'env';
   }
 
+  let rawMode = DEFAULT_ACTIVITY_MODE;
+  let modeSource = 'default';
+  const envDefaultModeRaw = (env.AUTO_ARCHIVE_DEFAULT_MODE || '').trim();
+  const hasValidEnvMode =
+    Boolean(envDefaultModeRaw) && !envDefaultModeRaw.startsWith('${');
+
+  if (cliMode !== undefined && cliMode !== null && String(cliMode).trim() !== '') {
+    rawMode = String(cliMode).trim();
+    modeSource = 'cli';
+  } else if (
+    saved.activityMode !== undefined &&
+    saved.activityMode !== null &&
+    String(saved.activityMode).trim() !== ''
+  ) {
+    rawMode = String(saved.activityMode).trim();
+    modeSource = 'config';
+  } else if (hasValidEnvMode) {
+    rawMode = envDefaultModeRaw;
+    modeSource = 'env';
+  }
+
   const threshold = parseDurationInput(rawDays);
+  const activityMode = parseActivityMode(rawMode);
   return {
     autoArchiveAfterDays: threshold.normalized,
     threshold,
     source,
+    activityMode,
+    modeSource,
     protectPinned:
       typeof saved.protectPinned === 'boolean' ? saved.protectPinned : true,
     protectStarred:
@@ -450,6 +493,7 @@ export function evaluateConversation(conv, pbtxt, options) {
     thresholdMs,
     nowMs = Date.now(),
     currentConversationId = '',
+    activityMode = DEFAULT_ACTIVITY_MODE,
     protectPinned = true,
     protectStarred = true,
     protectUnread = true,
@@ -464,7 +508,10 @@ export function evaluateConversation(conv, pbtxt, options) {
   const unarchiveMs = pbtxt?.archivalStatusMs || 0;
   const updateMs = parseIsoMs(state.updateTime);
   const createMs = parseIsoMs(meta.createTime);
-  const effectiveLastActiveMs = Math.max(viewMs, unarchiveMs, updateMs, createMs);
+  const effectiveLastActiveMs =
+    activityMode === 'last-updated'
+      ? Math.max(unarchiveMs, updateMs, createMs)
+      : Math.max(viewMs, unarchiveMs, updateMs, createMs);
   const msgLastMs = Math.max(updateMs, createMs);
   const inactiveDays =
     effectiveLastActiveMs > 0
@@ -509,7 +556,11 @@ export function evaluateConversation(conv, pbtxt, options) {
   }
 
   if (msgLastMs > 0 && nowMs - msgLastMs >= thresholdMs) {
-    if (viewMs >= unarchiveMs && nowMs - viewMs < thresholdMs) {
+    if (
+      activityMode === 'last-opened' &&
+      viewMs >= unarchiveMs &&
+      nowMs - viewMs < thresholdMs
+    ) {
       return { ...base, shouldArchive: false, reason: 'protected_by_recent_view' };
     }
     if (unarchiveMs > 0 && nowMs - unarchiveMs < thresholdMs) {
@@ -644,6 +695,7 @@ function scanConversations(conversations, appDataDir, cfg, env, nowMs = Date.now
       thresholdMs: cfg.threshold.ms,
       nowMs,
       currentConversationId: (env.ANTIGRAVITY_CONVERSATION_ID || '').trim(),
+      activityMode: cfg.activityMode,
       protectPinned: cfg.protectPinned,
       protectStarred: cfg.protectStarred,
       protectUnread: cfg.protectUnread,
@@ -680,15 +732,16 @@ function printHelp(stdout) {
       'Usage: auto-archive <command> [options]',
       '',
       'Commands:',
-      '  preview [--days <val>] [--limit 30] [--json]   Read-only scan of inactive conversations',
-      '  run [--days <val>] [--dry-run] [--json]        Archive inactive conversations and log batch',
-      '  config show [--json]                           Show effective config and source',
-      '  config set [--days <val>] [--protect-pinned true|false] [--protect-starred true|false] [--protect-unread true|false]',
-      '  config reset [--json]                          Remove saved config.json overrides',
-      '  history [--limit 10] [--json]                  List archived batches and undo state',
-      '  undo (--last | --batch <id>) [--json]          Restore archived conversations in a batch',
+      '  preview [--days <val>] [--mode <mode>] [--limit 30] [--json]   Read-only scan of inactive conversations',
+      '  run [--days <val>] [--mode <mode>] [--dry-run] [--json]        Archive inactive conversations and log batch',
+      '  config show [--json]                                           Show effective config and source',
+      '  config set [--days <val>] [--mode <mode>] [--protect-pinned true|false] [--protect-starred true|false] [--protect-unread true|false]',
+      '  config reset [--json]                                          Remove saved config.json overrides',
+      '  history [--limit 10] [--json]                                  List archived batches and undo state',
+      '  undo (--last | --batch <id>) [--json]                          Restore archived conversations in a batch',
       '',
       'Timeframe values: positive days (7, 14, 30, 0.5), shorthand (12h, 3d, 2w), or "never" to pause.',
+      'Mode values: last-opened (default, respects last_user_view_time) or last-updated (matches sidebar age).',
       'Common flags: --data-dir <dir>, --app-data-dir <dir>, --json',
     ].join('\n')
   );
@@ -716,13 +769,19 @@ export async function runCli(
   if (cmd === 'config') {
     const sub = positionals[1] || 'show';
     if (sub === 'show') {
-      const cfg = resolveEffectiveConfig({ cliDays: flags.days, env, dataDir });
+      const cfg = resolveEffectiveConfig({
+        cliDays: flags.days,
+        cliMode: flags.mode,
+        env,
+        dataDir,
+      });
       if (asJson) {
         io.stdout(JSON.stringify(cfg, null, 2));
       } else {
         io.stdout(
           [
             `autoArchiveAfterDays: ${cfg.autoArchiveAfterDays} (source: ${cfg.source}${cfg.threshold.paused ? ', paused' : ''})`,
+            `activityMode: ${cfg.activityMode} (source: ${cfg.modeSource})`,
             `protectPinned: ${cfg.protectPinned}`,
             `protectStarred: ${cfg.protectStarred}`,
             `protectUnread: ${cfg.protectUnread}`,
@@ -743,6 +802,10 @@ export async function runCli(
         next.autoArchiveAfterDays = parsed.normalized;
         changed = true;
       }
+      if (flags.mode !== undefined) {
+        next.activityMode = parseActivityMode(flags.mode);
+        changed = true;
+      }
       if (flags['protect-pinned'] !== undefined) {
         next.protectPinned = parseBooleanFlag(flags['protect-pinned'], '--protect-pinned');
         changed = true;
@@ -757,7 +820,7 @@ export async function runCli(
       }
       if (!changed) {
         throw new CliError(
-          'Nothing to update. Pass --days and/or --protect-pinned/--protect-starred/--protect-unread.',
+          'Nothing to update. Pass --days, --mode, and/or --protect-pinned/--protect-starred/--protect-unread.',
           { code: 'INVALID_FLAG', exitCode: 2 }
         );
       }
@@ -767,7 +830,7 @@ export async function runCli(
         io.stdout(JSON.stringify({ updated: true, config: cfg }, null, 2));
       } else {
         io.stdout(
-          `Updated config: autoArchiveAfterDays=${cfg.autoArchiveAfterDays}${cfg.threshold.paused ? ' (paused)' : ''}, protectPinned=${cfg.protectPinned}, protectStarred=${cfg.protectStarred}, protectUnread=${cfg.protectUnread}`
+          `Updated config: autoArchiveAfterDays=${cfg.autoArchiveAfterDays}${cfg.threshold.paused ? ' (paused)' : ''}, activityMode=${cfg.activityMode}, protectPinned=${cfg.protectPinned}, protectStarred=${cfg.protectStarred}, protectUnread=${cfg.protectUnread}`
         );
       }
       return 0;
@@ -782,7 +845,7 @@ export async function runCli(
         io.stdout(JSON.stringify({ reset: true, removedFile: existed, config: cfg }, null, 2));
       } else {
         io.stdout(
-          `Config reset. Effective autoArchiveAfterDays=${cfg.autoArchiveAfterDays} (source: ${cfg.source}).`
+          `Config reset. Effective autoArchiveAfterDays=${cfg.autoArchiveAfterDays} (source: ${cfg.source}), activityMode=${cfg.activityMode} (source: ${cfg.modeSource}).`
         );
       }
       return 0;
@@ -914,7 +977,12 @@ export async function runCli(
   }
 
   if (cmd === 'preview' || cmd === 'run') {
-    const cfg = resolveEffectiveConfig({ cliDays: flags.days, env, dataDir });
+    const cfg = resolveEffectiveConfig({
+      cliDays: flags.days,
+      cliMode: flags.mode,
+      env,
+      dataDir,
+    });
     const dryRun = cmd === 'preview' || Boolean(flags['dry-run']);
     const limit =
       flags.limit !== undefined
@@ -927,6 +995,8 @@ export async function runCli(
         paused: true,
         threshold: cfg.autoArchiveAfterDays,
         source: cfg.source,
+        activityMode: cfg.activityMode,
+        modeSource: cfg.modeSource,
         totalUnarchived: 0,
         candidateCount: 0,
         archivedCount: 0,
@@ -938,7 +1008,7 @@ export async function runCli(
         io.stdout(JSON.stringify(payload, null, 2));
       } else {
         io.stdout(
-          `[auto-archive] paused (autoArchiveAfterDays=never, source=${cfg.source}); no conversations archived.`
+          `[auto-archive] paused (autoArchiveAfterDays=never, source=${cfg.source}, mode=${cfg.activityMode}); no conversations archived.`
         );
       }
       return 0;
@@ -955,6 +1025,8 @@ export async function runCli(
         paused: false,
         threshold: cfg.autoArchiveAfterDays,
         source: cfg.source,
+        activityMode: cfg.activityMode,
+        modeSource: cfg.modeSource,
         totalUnarchived: scan.totalUnarchived,
         candidateCount: scan.candidateCount,
         protectedByRecentView: scan.protectedRecentViews.length,
@@ -965,7 +1037,7 @@ export async function runCli(
         io.stdout(JSON.stringify(payload, null, 2));
       } else {
         const lines = [
-          `[auto-archive] preview threshold=${cfg.autoArchiveAfterDays} (source=${cfg.source}) totalUnarchived=${scan.totalUnarchived} toArchive=${scan.candidateCount} skipped=[${formatSkipSummary(scan.skippedByReason)}]`,
+          `[auto-archive] preview threshold=${cfg.autoArchiveAfterDays} (source=${cfg.source}) mode=${cfg.activityMode} (source=${cfg.modeSource}) totalUnarchived=${scan.totalUnarchived} toArchive=${scan.candidateCount} skipped=[${formatSkipSummary(scan.skippedByReason)}]`,
         ];
         if (shown.length > 0) {
           lines.push(`Showing ${shown.length}/${scan.candidateCount} candidate(s):`);
@@ -1011,6 +1083,7 @@ export async function runCli(
         timestamp: new Date().toISOString(),
         threshold: cfg.autoArchiveAfterDays,
         days: cfg.threshold.days,
+        activityMode: cfg.activityMode,
         count: archivedItems.length,
         items: archivedItems,
       });
@@ -1024,6 +1097,8 @@ export async function runCli(
             paused: false,
             threshold: cfg.autoArchiveAfterDays,
             source: cfg.source,
+            activityMode: cfg.activityMode,
+            modeSource: cfg.modeSource,
             batchId,
             totalUnarchived: scan.totalUnarchived,
             candidateCount: scan.candidateCount,
@@ -1039,7 +1114,7 @@ export async function runCli(
     } else {
       const batchNote = batchId ? ` batch=${batchId}` : '';
       io.stdout(
-        `[auto-archive] run threshold=${cfg.autoArchiveAfterDays} totalUnarchived=${scan.totalUnarchived} archived=${archivedItems.length} failed=${failed.length} skipped=[${formatSkipSummary(scan.skippedByReason)}]${batchNote}`
+        `[auto-archive] run threshold=${cfg.autoArchiveAfterDays} mode=${cfg.activityMode} totalUnarchived=${scan.totalUnarchived} archived=${archivedItems.length} failed=${failed.length} skipped=[${formatSkipSummary(scan.skippedByReason)}]${batchNote}`
       );
     }
     return failed.length > 0 && archivedItems.length === 0 ? 1 : 0;

@@ -1,8 +1,8 @@
 {
   "name": "auto-archive",
   "displayName": "Auto Archive Conversations",
-  "version": "0.1.0",
-  "description": "Automatically archive inactive conversations in Antigravity App after a customizable timeframe (default 7 days). Zero LLM tokens, respects last-opened time, protects pinned/starred/unread chats, and supports batch undo.",
+  "version": "0.2.0",
+  "description": "Automatically archive inactive conversations in Antigravity App after a customizable timeframe (default 7 days). Choose last-opened or last-updated (sidebar age) mode. Zero LLM tokens, protects pinned/starred/unread chats, and supports batch undo.",
   "author": {
     "name": "Jason Zhang",
     "url": "https://github.com/ZhangJiShun"

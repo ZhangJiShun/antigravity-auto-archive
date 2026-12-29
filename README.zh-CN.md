@@ -17,7 +17,7 @@
 
 **反重力（Google Antigravity）桌面客户端会话自动归档插件**：按你自定义的时间（默认 **7 天**）自动归档闲置未打开的会话，保持侧边栏清爽——不删除任何聊天记录、不消耗一丁点模型额度。
 
-- **按「最后打开时间」判定**：读取本地 `last_user_view_time`，最近点开看过的旧会话不会被误归档。
+- **支持双判定模式切换**：默认 `last-opened`（按本地「上次打开时间」判定，近期翻看过的旧会话不会被误归档）；也可一键切换到 `last-updated`（与侧边栏显示的最后发消息时间对齐）。
 - **默认多重保护**：自动跳过置顶、星标、未读、运行中、当前对话与子 Agent 会话。
 - **只归档不删除，支持一键撤销**：完整记录每批归档日志，随时在对话里一句话恢复整批。
 - **归档时间完全可自定义**：支持 `7`、`14d`、`30d`、`2w`、`12h`，以及填 `never` 优雅暂停不报错。
@@ -54,15 +54,20 @@ flowchart LR
     J --> K["追加批次日志<br/>archive_history.jsonl"]
 ```
 
-### 活跃时间判定逻辑
+### 活跃时间判定模式
 
-每条顶层未归档会话取以下四个时间戳的**最大值**：
-1. `last_user_view_time`（`annotations/<id>.pbtxt`）：你最近一次点开查看的时间；
+每条顶层未归档会话支持两种判定模式（`--mode`）：
+
+- **`last-opened`（默认）**：取 `max(last_user_view_time, archival_status_timestamp, state.updateTime, metadata.createTime)` —— 只要点开看过旧会话就重新计时。
+- **`last-updated`**：取 `max(archival_status_timestamp, state.updateTime, metadata.createTime)` —— 忽略纯浏览记录，跟侧边栏显示的时长保持一致（仍保留手动恢复归档后的宽限期）。
+
+四个时间字段含义：
+1. `last_user_view_time`（`annotations/<id>.pbtxt`）：你最近一次点开查看的时间（仅 `last-opened` 模式参与计算）；
 2. `archival_status_timestamp`（`annotations/<id>.pbtxt`）：最近一次手动从归档列表恢复的时间，避免刚恢复下个整点又被收回去；
 3. `state.updateTime`：保护刚收到后台回复、还没来得及查看的会话；
 4. `metadata.createTime`：兜底创建时间。
 
-如果四个时间都缺失，插件会防御性跳过，绝不盲目归档。
+如果可用时间都缺失，插件会防御性跳过，绝不盲目归档。
 
 ---
 
@@ -105,8 +110,10 @@ agy plugin install https://github.com/ZhangJiShun/antigravity-auto-archive
 - **命令行管理**：
   ```bash
   node scripts/auto-archive.mjs preview
+  node scripts/auto-archive.mjs preview --mode last-updated
   node scripts/auto-archive.mjs config show
   node scripts/auto-archive.mjs config set --days 14
+  node scripts/auto-archive.mjs config set --mode last-updated
   node scripts/auto-archive.mjs config set --days never
   node scripts/auto-archive.mjs config reset
   node scripts/auto-archive.mjs history
@@ -133,7 +140,7 @@ agy plugin install https://github.com/ZhangJiShun/antigravity-auto-archive
 不会。插件只调用官方接口将 `archived` 设为 `true`，聊天记录完整保留在本地，随时能搜回并恢复。
 
 **如果我只是点开看了一眼旧会话、没发新消息，会被归档吗？**
-不会。插件会读取 `last_user_view_time`，点开查看就会刷新计时。
+默认的 `last-opened` 模式下不会，因为插件会读取 `last_user_view_time` 刷新计时。如果你更希望跟侧边栏显示的时长保持一致（超 N 天没发新消息就归档），执行 `config set --mode last-updated`（或在对话里说「改成按最后更新时间归档」）即可切换。
 
 **以后想把 7 天改成 14 天或暂停，需要重装插件吗？**
 不需要。直接在对话里说「改成 14 天」或「暂停自动归档」，或者用 `config set --days 14`，下一次整点检查就会直接生效。

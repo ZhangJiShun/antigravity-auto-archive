@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 
 import {
   evaluateConversation,
+  parseActivityMode,
   parseDurationInput,
   parsePbtxtAnnotation,
   resolveDataDir,
@@ -189,6 +190,20 @@ describe('parseDurationInput', () => {
   });
 });
 
+describe('parseActivityMode', () => {
+  it('supports canonical names, aliases, and rejects invalid values', () => {
+    for (const raw of ['last-opened', 'LAST_OPENED', 'opened', 'view', 'last-viewed']) {
+      assert.equal(parseActivityMode(raw), 'last-opened');
+    }
+    for (const raw of ['last-updated', 'LAST_UPDATED', 'updated', 'message', 'last-message', 'sidebar']) {
+      assert.equal(parseActivityMode(raw), 'last-updated');
+    }
+    for (const raw of ['', '   ', 'created', 'invalid']) {
+      assert.throws(() => parseActivityMode(raw), /Invalid mode|required/i);
+    }
+  });
+});
+
 describe('resolveEffectiveConfig & config commands', () => {
   it('follows priority: CLI > config.json > AUTO_ARCHIVE_DEFAULT_DAYS > default 7d', async () => {
     const dataDir = makeTempDir();
@@ -281,6 +296,43 @@ describe('resolveEffectiveConfig & config commands', () => {
     );
   });
 
+  it('resolves activityMode priority: CLI > config.json > AUTO_ARCHIVE_DEFAULT_MODE > default', async () => {
+    const dataDir = makeTempDir();
+    const { io } = makeIo();
+
+    const def = resolveEffectiveConfig({ dataDir, env: {} });
+    assert.equal(def.activityMode, 'last-opened');
+    assert.equal(def.modeSource, 'default');
+
+    const fromEnv = resolveEffectiveConfig({
+      dataDir,
+      env: { AUTO_ARCHIVE_DEFAULT_MODE: 'last-updated' },
+    });
+    assert.equal(fromEnv.activityMode, 'last-updated');
+    assert.equal(fromEnv.modeSource, 'env');
+
+    await runCli(['config', 'set', '--mode', 'sidebar', '--data-dir', dataDir], {}, io);
+    const fromCfg = resolveEffectiveConfig({
+      dataDir,
+      env: { AUTO_ARCHIVE_DEFAULT_MODE: 'last-opened' },
+    });
+    assert.equal(fromCfg.activityMode, 'last-updated');
+    assert.equal(fromCfg.modeSource, 'config');
+
+    const fromCli = resolveEffectiveConfig({
+      cliMode: 'opened',
+      dataDir,
+      env: { AUTO_ARCHIVE_DEFAULT_MODE: 'last-updated' },
+    });
+    assert.equal(fromCli.activityMode, 'last-opened');
+    assert.equal(fromCli.modeSource, 'cli');
+
+    await runCli(['config', 'reset', '--data-dir', dataDir], {}, io);
+    const afterReset = resolveEffectiveConfig({ dataDir, env: {} });
+    assert.equal(afterReset.activityMode, 'last-opened');
+    assert.equal(afterReset.modeSource, 'default');
+  });
+
   it('pauses run and preview safely when set to never', async () => {
     const dataDir = makeTempDir();
     const appDataDir = makeTempDir();
@@ -342,6 +394,22 @@ describe('evaluateConversation & parsePbtxtAnnotation', () => {
     );
     assert.equal(recentUnarchive.shouldArchive, false);
     assert.equal(recentUnarchive.reason, 'protected_by_recent_unarchive');
+
+    const updatedModeArchivesViewed = evaluateConversation(
+      oldConv,
+      { lastUserViewMs: nowMs - 1 * DAY_MS, archivalStatusMs: 0, archived: false, markedAsUnread: false },
+      { thresholdMs, nowMs, activityMode: 'last-updated' }
+    );
+    assert.equal(updatedModeArchivesViewed.shouldArchive, true);
+    assert.equal(updatedModeArchivesViewed.reason, 'inactive');
+
+    const updatedModeProtectsUnarchive = evaluateConversation(
+      oldConv,
+      { lastUserViewMs: nowMs - 1 * DAY_MS, archivalStatusMs: nowMs - 1 * DAY_MS, archived: false, markedAsUnread: false },
+      { thresholdMs, nowMs, activityMode: 'last-updated' }
+    );
+    assert.equal(updatedModeProtectsUnarchive.shouldArchive, false);
+    assert.equal(updatedModeProtectsUnarchive.reason, 'protected_by_recent_unarchive');
   });
 
   it('protects old view with recent reply, missing timestamps, and all safety guards', () => {
@@ -554,6 +622,42 @@ describe('pagination, preview, run, partial failure, undo, proxy immunity', () =
     const undoCap = makeIo();
     await runCli(['undo', '--batch', batchId, '--json', '--data-dir', dataDir], env, undoCap.io);
     assert.equal(JSON.parse(undoCap.out.join('\n')).restoredCount, 1);
+  });
+
+  it('supports --mode last-updated in preview and run and records mode in history', async () => {
+    const dataDir = makeTempDir();
+    const appDataDir = makeTempDir();
+    const nowMs = Date.now();
+    writePbtxt(appDataDir, 'old-viewed', `last_user_view_time:${pbtxtTs(1 * DAY_MS, nowMs)}`);
+
+    const ls = await startMockLs({
+      pages: [[{
+        id: 'old-viewed',
+        metadata: { createTime: isoAgo(20 * DAY_MS, nowMs) },
+        annotations: { title: 'Old Viewed Recently' },
+        state: { updateTime: isoAgo(12 * DAY_MS, nowMs), runState: 'RUN_STATE_IDLE' },
+      }]],
+    });
+    const env = { ANTIGRAVITY_LS_ADDRESS: ls.address, ANTIGRAVITY_CSRF_TOKEN: ls.token };
+
+    const capOpened = makeIo();
+    await runCli(['preview', '--json', '--days', '7', '--mode', 'last-opened', '--data-dir', dataDir, '--app-data-dir', appDataDir], env, capOpened.io);
+    assert.equal(JSON.parse(capOpened.out.join('\n')).candidateCount, 0);
+
+    const capUpdated = makeIo();
+    await runCli(['preview', '--json', '--days', '7', '--mode', 'last-updated', '--data-dir', dataDir, '--app-data-dir', appDataDir], env, capUpdated.io);
+    const updatedPreview = JSON.parse(capUpdated.out.join('\n'));
+    assert.equal(updatedPreview.activityMode, 'last-updated');
+    assert.equal(updatedPreview.candidateCount, 1);
+
+    const capRun = makeIo();
+    await runCli(['run', '--json', '--days', '7', '--mode', 'last-updated', '--data-dir', dataDir, '--app-data-dir', appDataDir], env, capRun.io);
+    const runRes = JSON.parse(capRun.out.join('\n'));
+    assert.equal(runRes.archivedCount, 1);
+    assert.equal(runRes.activityMode, 'last-updated');
+
+    const histLine = JSON.parse(readFileSync(path.join(dataDir, 'archive_history.jsonl'), 'utf8').trim());
+    assert.equal(histLine.activityMode, 'last-updated');
   });
 
   it('runs sidecar and skill wrapper entrypoints cleanly', async () => {

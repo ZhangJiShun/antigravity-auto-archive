@@ -17,7 +17,7 @@
 
 **Auto-archive inactive conversations in the Google Antigravity App after a customizable timeframe (default 7 days)** — keeping your sidebar clean without deleting a single transcript or burning a single LLM token.
 
-- **Respects last-opened time**: Reads local `last_user_view_time` so old threads you recently opened stay right in your sidebar.
+- **Switchable activity mode**: Default `last-opened` reads local `last_user_view_time` so old threads you recently viewed stay right in your sidebar — or switch to `last-updated` to match the exact age shown in the sidebar.
 - **Protects what matters**: Automatically skips pinned, starred, unread, running, and active conversations (plus subagents).
 - **Non-destructive & reversible**: Archives instead of deleting, logs every batch locally, and lets you undo in one prompt.
 - **Customizable timeframe & pause**: Use `7`, `14d`, `30d`, `2w`, `12h`, or `never` to pause gracefully without errors.
@@ -54,11 +54,15 @@ flowchart LR
     J --> K["Log batch to<br/>archive_history.jsonl"]
 ```
 
-### Active-Time Calculation
+### Active-Time Calculation & Modes
 
-For each top-level unarchived conversation, the plugin uses the **most recent** of four timestamps:
+For each top-level unarchived conversation, choose how inactivity is measured (`--mode`):
 
-1. `last_user_view_time` (`annotations/<id>.pbtxt`) — the last time you actually opened the chat.
+- **`last-opened` (default)**: Uses `max(last_user_view_time, archival_status_timestamp, updateTime, createTime)` — opening an old chat resets its clock even if you don't send a new message.
+- **`last-updated`**: Uses `max(archival_status_timestamp, updateTime, createTime)` — matches the age shown in the Antigravity sidebar (ignoring view-only opens while still protecting chats you just manually unarchived).
+
+Timestamps considered:
+1. `last_user_view_time` (`annotations/<id>.pbtxt`) — the last time you actually opened the chat (`last-opened` mode only).
 2. `archival_status_timestamp` (`annotations/<id>.pbtxt`) — prevents a chat you just manually unarchived from being re-archived on the next hourly tick.
 3. `state.updateTime` — protects threads that received a new reply you haven't read yet.
 4. `metadata.createTime` — fallback for brand-new or metadata-minimal threads.
@@ -106,8 +110,10 @@ You can update it in **three ways**:
 - **Via CLI**:
   ```bash
   node scripts/auto-archive.mjs preview
+  node scripts/auto-archive.mjs preview --mode last-updated
   node scripts/auto-archive.mjs config show
   node scripts/auto-archive.mjs config set --days 14
+  node scripts/auto-archive.mjs config set --mode last-updated
   node scripts/auto-archive.mjs config set --days never
   node scripts/auto-archive.mjs config reset
   node scripts/auto-archive.mjs history
@@ -134,7 +140,7 @@ Not currently. Antigravity App only supports manual archiving (hover action or `
 No. It only sets `archived: true` via the official local `ConversationService.UpdateConversation` API. Every transcript stays intact on disk and remains searchable under the Archived filter in the sidebar.
 
 **What if I open an old conversation without sending a new message?**
-It stays unarchived. Because the plugin reads `last_user_view_time`, viewing a chat resets its inactivity clock.
+In the default `last-opened` mode, it stays unarchived because `last_user_view_time` resets the clock. If you prefer matching the sidebar's displayed age (based on the last message), switch to `last-updated` with `config set --mode last-updated`.
 
 **Can I change the archive window later without reinstalling?**
 Yes. Say *"Change auto-archive to 14 days"* in chat or run `config set --days 14`. The updated setting applies immediately on the next hourly check without restarting Antigravity.
