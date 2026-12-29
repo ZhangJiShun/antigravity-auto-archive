@@ -1,0 +1,26 @@
+{
+  "display_name": "Auto Archive Scheduler",
+  "description": "Hourly zero-token check that archives inactive Antigravity conversations based on your configured timeframe (default 7 days).",
+  "builtin": "schedule",
+  "restart_policy": "always",
+  "env": {
+    "NODE_USE_ENV_PROXY": "0",
+    "AUTO_ARCHIVE_DEFAULT_DAYS": "${INACTIVE_DAYS}"
+  },
+  "args": [
+    "CRON_TZ=UTC 0 * * * *",
+    "node",
+    "run.mjs",
+    "run"
+  ],
+  "arguments": [
+    {
+      "key": "INACTIVE_DAYS",
+      "description": "Archive conversations not opened for this long (e.g. 7, 14, 30, 3d, 2w, or never to pause)",
+      "string_arg": {
+        "default_value": "7",
+        "placeholder": "7"
+      }
+    }
+  ]
+}
